@@ -13,20 +13,17 @@ module: *const Module,
 output: *const Output,
 
 pub fn print(module: *const Module, output: *const Output) void {
-    var index: usize = 0;
+    for (module.fns.items, 0..) |fn_index, fn_id| {
+        const locals_count = mem.bytesToValue(u32, module.code.items[fn_index..][0..4]);
+        const size = mem.bytesToValue(u32, module.code.items[fn_index + 4 ..][0..4]);
 
-    while (index < module.code.items.len) {
-        const locals_count = mem.bytesToValue(u32, module.code.items[index..][0..4]);
-        const size = mem.bytesToValue(u32, module.code.items[index + 4 ..][0..4]);
-        defer index += size + 8;
+        output.printf("=== fn: {}, locals: {}, size: {} ===\n", .{ fn_id, locals_count, size });
 
-        output.printf("=== fn: {}, locals: {}, size: {} ===\n", .{ index, locals_count, size });
-
-        const offset_start = index + 8;
+        const offset_start = fn_index + 8;
         var ip = offset_start;
 
         while (ip < offset_start + size) {
-            ip += printInstruction(module, output, offset_start, ip);
+            ip += @intCast(printInstruction(module, output, offset_start, ip));
         }
 
         output.print("\n");

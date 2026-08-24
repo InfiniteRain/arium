@@ -56,6 +56,12 @@ pub const Scratch = struct {
     break_jumps: ArrayList(usize),
     break_never_pops: usize,
     loop_top: usize,
+    fn_patches: ArrayList(FnPatch),
+
+    const FnPatch = struct {
+        index: u32,
+        id: u32,
+    };
 
     pub const empty: Scratch = .{
         .code = .empty,
@@ -66,6 +72,7 @@ pub const Scratch = struct {
         .break_jumps = .empty,
         .break_never_pops = 0,
         .loop_top = 0,
+        .fn_patches = .empty,
     };
 
     pub fn deinit(self: *Scratch, allocator: Allocator) void {
@@ -74,7 +81,16 @@ pub const Scratch = struct {
         self.then_jumps.deinit(allocator);
         self.else_jumps.deinit(allocator);
         self.break_jumps.deinit(allocator);
+        self.fn_patches.deinit(allocator);
     }
+};
+
+const Func = struct {
+    code_index: u64,
+
+    pub const init: Func = .{
+        .code_index = 0,
+    };
 };
 
 const ValueUsage = enum {
@@ -92,6 +108,9 @@ pub fn compile(
     var module: Module = .empty;
     errdefer module.deinit(allocator);
 
+    const fn_patches_top = scratch.fn_patches.items.len;
+    defer scratch.fn_patches.shrinkRetainingCapacity(fn_patches_top);
+
     var compiler: Compiler = .{
         .allocator = allocator,
         .module = &module,
@@ -101,9 +120,14 @@ pub fn compile(
         .scratch = scratch,
     };
 
-    const root = Air.Index.from(0);
-
-    module.main = try compiler.compileFn(root.toKey(air).@"fn", root.toLoc(air));
+    for (air.fns.items) |fn_index| {
+        const fn_key = fn_index.toKey(air).@"fn";
+        try compiler.compileFn(
+            fn_key,
+            fn_index.toLoc(air),
+            if (fn_key.id == 0) .main else .secondary,
+        );
+    }
 
     return module;
 }
@@ -188,12 +212,11 @@ fn compileVariableMutation(
 }
 
 fn compileFnExpr(self: *Compiler, air_fn: Air.Key.Fn, loc: Span(u8)) Error!void {
-    const fn_index = try self.compileFn(air_fn, loc);
-
-    try self.writeConstant(.{ .@"fn" = fn_index }, loc);
+    try self.compileFn(air_fn, loc, .secondary);
+    try self.writeConstant(.{ .@"fn" = air_fn.id }, loc);
 }
 
-fn compileFn(self: *Compiler, air_fn: Air.Key.Fn, loc: Span(u8)) Error!u64 {
+fn compileFn(self: *Compiler, air_fn: Air.Key.Fn, loc: Span(u8), kind: Module.FnKind) Error!void {
     const code_scratch_top = self.scratch.code.items.len;
     defer self.scratch.code.shrinkRetainingCapacity(code_scratch_top);
 
@@ -207,9 +230,11 @@ fn compileFn(self: *Compiler, air_fn: Air.Key.Fn, loc: Span(u8)) Error!u64 {
 
     return self.module.writeFn(
         self.allocator,
+        air_fn.id,
         air_fn.locals_count,
         self.scratch.code.items[code_scratch_top..],
         self.scratch.locs.items[locs_scratch_top..],
+        kind,
     ) catch |err| switch (err) {
         error.BodyTooBig => self.compilerError(.fn_body_too_big, loc),
         else => |compiler_error| compiler_error,
@@ -321,6 +346,9 @@ fn compileConstantExpr(
             try self.writeConstant(.{
                 .string = try self.module.writeStringSpan(self.allocator, string),
             }, loc);
+        },
+        .value_fn => |@"fn"| {
+            try self.writeConstant(.{ .@"fn" = @"fn".id }, loc);
         },
         else => unreachable, // invalid constant
     }

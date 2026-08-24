@@ -39,7 +39,7 @@ fn step(ctx: *const anyopaque, vm: *const Vm(.debug)) void {
     _ = ModulePrinter.printInstruction(
         vm.module,
         self.output,
-        vm.st.items[vm.lv].@"fn" + 8,
+        vm.module.fns.items[vm.st.items[vm.lv].@"fn"] + 8,
         vm.ip,
     );
 }

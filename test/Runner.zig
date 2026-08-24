@@ -352,7 +352,7 @@ fn run(
     var sema_scratch: Sema.Scratch = .empty;
     defer sema_scratch.deinit(self.allocator);
 
-    var air = Sema.analyze(
+    var sema_result = Sema.analyze(
         self.allocator,
         source,
         intern_pool,
@@ -374,7 +374,7 @@ fn run(
         },
         else => |run_test_error| return run_test_error,
     };
-    defer air.deinit(self.allocator);
+    defer sema_result.deinit(self.allocator);
 
     if (setup.kind == .sema) {
         return;
@@ -389,7 +389,7 @@ fn run(
     var module = Compiler.compile(
         self.allocator,
         intern_pool,
-        &air,
+        &sema_result,
         &compiler_diags,
         &compiler_scratch,
     ) catch |err| switch (err) {

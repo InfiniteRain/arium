@@ -11,6 +11,7 @@ const Module = @This();
 
 strings: ArrayList(u8),
 constants: ArrayList(ConstantValue),
+fns: ArrayList(u32),
 code: ArrayList(u8),
 locs: ArrayList(Span(u8)),
 main: ?u64,
@@ -19,7 +20,7 @@ pub const ConstantValue = union(enum) {
     int: i64,
     float: f64,
     bool: bool,
-    @"fn": u64,
+    @"fn": u64, // todo: make it point to the address of the fn_area
     string: Span(u8),
 };
 
@@ -92,9 +93,15 @@ pub const OpCode = enum(u8) {
     _,
 };
 
+pub const FnKind = enum {
+    main,
+    secondary,
+};
+
 pub const empty: Module = .{
     .strings = .empty,
     .constants = .empty,
+    .fns = .empty,
     .code = .empty,
     .locs = .empty,
     .main = 0,
@@ -103,6 +110,7 @@ pub const empty: Module = .{
 pub fn deinit(self: *Module, allocator: Allocator) void {
     self.strings.deinit(allocator);
     self.constants.deinit(allocator);
+    self.fns.deinit(allocator);
     self.code.deinit(allocator);
     self.locs.deinit(allocator);
 }
@@ -136,10 +144,12 @@ pub fn writeConstant(
 pub fn writeFn(
     self: *Module,
     allocator: Allocator,
+    id: u64,
     locals_count: u32,
     body: []const u8,
     locs: []const Span(u8),
-) (Allocator.Error || error{BodyTooBig})!u64 {
+    fn_kind: FnKind,
+) (Allocator.Error || error{BodyTooBig})!void {
     assert(body.len == locs.len);
 
     if (body.len > math.maxInt(u32)) {
@@ -155,6 +165,10 @@ pub fn writeFn(
         @sizeOf(@TypeOf(size_bytes)) +
         body.len;
 
+    if (fn_kind == .main) {
+        self.main = id;
+    }
+
     try self.code.ensureUnusedCapacity(allocator, additional_capacity);
     try self.locs.ensureUnusedCapacity(allocator, additional_capacity);
 
@@ -164,5 +178,11 @@ pub fn writeFn(
     self.locs.appendSliceAssumeCapacity(&([_]Span(u8){.zero} ** 8));
     self.locs.appendSliceAssumeCapacity(locs);
 
-    return @intCast(top);
+    try self.fns.ensureTotalCapacity(allocator, id + 1);
+
+    if (self.fns.items.len < id + 1) {
+        self.fns.items.len = id + 1;
+    }
+
+    self.fns.items[id] = @intCast(top);
 }

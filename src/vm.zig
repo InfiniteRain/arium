@@ -119,10 +119,11 @@ pub fn Vm(comptime mode: ExecutionMode) type {
         fn run(self: *Self, output: *const Output) Error!void {
             const allocator = self.memory.allocator();
             const main = self.module.main.?;
+            const main_offset = self.module.fns.items[main];
 
-            self.ip = main + 8;
+            self.ip = main_offset + 8;
             self.lv = 0;
-            self.lv_len = mem.bytesToValue(u32, self.module.code.items[main..][0..4]);
+            self.lv_len = mem.bytesToValue(u32, self.module.code.items[main_offset..][0..4]);
             self.st = try .initCapacity(allocator, limits.max_constants);
 
             try self.push(.{ .@"fn" = main });
@@ -511,16 +512,17 @@ pub fn Vm(comptime mode: ExecutionMode) type {
                     .call => {
                         const args_count = self.readU8();
                         const value = self.st.items[self.st.items.len - 1 - args_count];
+                        const fn_area = self.module.fns.items[value.@"fn"];
                         const locals_count = mem.bytesToValue(
                             u32,
-                            self.module.code.items[value.@"fn"..][0..4],
+                            self.module.code.items[fn_area..][0..4],
                         );
 
                         const prev_ip = self.ip;
                         const prev_lv = self.lv;
                         const prev_lv_len = self.lv_len;
 
-                        self.ip = value.@"fn" + 8;
+                        self.ip = fn_area + 8;
                         self.lv = self.st.items.len - 1 - args_count;
                         self.lv_len = locals_count;
 

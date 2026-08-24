@@ -215,8 +215,6 @@ pub fn analyze(
 ) Error!Air {
     const diags_top = diags.entries.items.len;
 
-    const func: Func = .init;
-
     var scope: Scope = .init;
     defer scope.deinit(allocator);
 
@@ -248,29 +246,24 @@ pub fn analyze(
         .diags = diags,
         .scratch = scratch,
 
-        .func = func,
+        .func = .init,
         .scope = scope,
         .loop = null,
     };
     errdefer sema.air.deinit(allocator);
 
-    try sema.air.nodes.append(allocator, undefined);
-    try sema.air.locs.append(allocator, .zero);
-
-    const @"fn" = try sema.analyzeFnExpr(null, &.{}, null, .from(0));
+    _ = try sema.analyzeFnExpr(null, &.{}, null, .from(0));
 
     if (diags.entries.items.len > diags_top) {
         return error.AnalyzeFailure;
     }
-
-    sema.air.nodes.set(0, try sema.prepareNode(@"fn"));
 
     assert(sema.air.nodes.len == sema.air.locs.items.len);
 
     return sema.air;
 }
 
-fn analyzeStmt(self: *Sema, ast_stmt: Ast.Index, value_usage: ValueUsage) Error!Air.Index {
+fn analyzeStmt(self: *Sema, ast_stmt: Ast.Index, value_usage: ValueUsage) Error!?Air.Index {
     const ast_key = ast_stmt.toKey(self.ast);
 
     return switch (ast_key) {
@@ -288,13 +281,17 @@ fn analyzeStmt(self: *Sema, ast_stmt: Ast.Index, value_usage: ValueUsage) Error!
         => |let| try self.analyzeLetStmt(ast_stmt, ast_key, let),
 
         .@"fn",
-        => |@"fn"| try self.analyzeFnStmt(
-            ast_stmt,
-            @"fn".identifier,
-            @"fn".params,
-            @"fn".return_type,
-            @"fn".body,
-        ),
+        => |@"fn"| blk: {
+            try self.analyzeFnStmt(
+                // ast_stmt,
+                @"fn".identifier,
+                @"fn".params,
+                @"fn".return_type,
+                @"fn".body,
+            );
+
+            break :blk null;
+        },
 
         else => unreachable, // non-stmt node
     };
@@ -413,31 +410,23 @@ fn analyzeLetStmt(
 
 fn analyzeFnStmt(
     self: *Sema,
-    ast_stmt: Ast.Index,
     identifier: Ast.Index,
     args: []const Ast.Key.FnArg,
     return_type: ?Ast.Index,
     body: Ast.Index,
-) Error!Air.Index {
-    const loc = ast_stmt.toLoc(self.ast);
-    const fn_air_key = try self.analyzeFnExpr(identifier, args, return_type, body);
-    const fn_air = try self.addNode(fn_air_key, loc);
+) Error!void {
+    const ip_index = try self.analyzeFnExpr(identifier, args, return_type, body);
 
     try self.scope.append(
         self.allocator,
         .from(identifier),
-        fn_air.toType(&self.air, self.intern_pool),
+        ip_index,
         .{
             .mutability = .immutable,
             .assignment = .assigned,
-            .eval_time = .runtime,
+            .eval_time = .@"comptime",
         },
     );
-
-    return self.addNode(.{ .let = .{
-        .stack_index = @intCast(self.scope.runtime_locals_count - 1),
-        .rhs = fn_air,
-    } }, loc);
 }
 
 fn analyzeFnExpr(
@@ -446,7 +435,7 @@ fn analyzeFnExpr(
     args: []const Ast.Key.FnArg,
     return_type: ?Ast.Index,
     body: Ast.Index,
-) Error!Air.Key {
+) Error!InternPool.Index {
     const scratch_top = self.scratch.nodes.items.len;
     defer self.scratch.nodes.shrinkRetainingCapacity(scratch_top);
 
@@ -480,6 +469,10 @@ fn analyzeFnExpr(
         .from(try self.intern_pool.get(self.allocator, .{ .value_string = "" }));
 
     var air_body: Air.Index = undefined;
+
+    const fn_index = self.air.nodes.len;
+    try self.air.nodes.append(self.allocator, undefined);
+    try self.air.locs.append(self.allocator, .zero);
 
     const locals_count: u32 = blk: {
         const scope_snapshot = self.beginScope();
@@ -531,18 +524,35 @@ fn analyzeFnExpr(
             air_body.toType(&self.air, self.intern_pool) != .type_never)
         {
             try self.addDiag(.not_all_branches_return, identifier_opt.?.toLoc(self.ast));
-            return .{ .constant = .invalid };
+            return .invalid;
         }
 
         break :blk @intCast(self.scope.max_runtime_locals_count);
     };
 
-    return .{ .@"fn" = .{
+    const @"fn": Air.Key = .{ .@"fn" = .{
         .id = id,
         .body = air_body,
         .locals_count = locals_count,
         .fn_type = fn_type,
     } };
+
+    self.air.nodes.set(fn_index, try self.prepareNode(@"fn"));
+    if (identifier_opt) |identifier| {
+        self.air.locs.items[fn_index] = identifier.toLoc(self.ast);
+    }
+
+    assert(self.air.nodes.len == self.air.locs.items.len);
+
+    try self.air.fns.append(self.allocator, Air.Index.from(fn_index));
+
+    return self.intern_pool.get(self.allocator, .{
+        .value_fn = .{
+            .id = id,
+            .locals_count = locals_count,
+            .type_fn = fn_type,
+        },
+    });
 }
 
 fn analyzeExpr(self: *Sema, ast_expr: Ast.Index, value_usage: ValueUsage) Error!Air.Index {
@@ -889,20 +899,22 @@ fn analyzeBlockExprInheritScope(
     for (stmts, 0..) |stmt, i| {
         const is_last = i == stmts.len - 1;
         const stmt_value_usage = if (is_last) value_usage else .discard;
-        const sema_stmt = self.analyzeStmt(stmt, stmt_value_usage) catch |err|
+        const maybe_sema_stmt = self.analyzeStmt(stmt, stmt_value_usage) catch |err|
             switch (err) {
                 error.AnalyzeFailure => continue,
                 else => return err,
             };
 
-        try self.scratch.nodes.append(self.allocator, sema_stmt.toInt());
+        if (maybe_sema_stmt) |sema_stmt| {
+            try self.scratch.nodes.append(self.allocator, sema_stmt.toInt());
 
-        if (sema_stmt.toType(&self.air, self.intern_pool) == .type_never) {
-            is_last_stmt_never = true;
+            if (sema_stmt.toType(&self.air, self.intern_pool) == .type_never) {
+                is_last_stmt_never = true;
 
-            if (!is_last) {
-                try self.addDiag(.unreachable_stmt, stmts[i + 1].toLoc(self.ast));
-                break;
+                if (!is_last) {
+                    try self.addDiag(.unreachable_stmt, stmts[i + 1].toLoc(self.ast));
+                    break;
+                }
             }
         }
     }

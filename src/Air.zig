@@ -12,6 +12,7 @@ const Air = @This();
 nodes: MultiArrayList(Node),
 extra: ArrayList(u32),
 locs: ArrayList(Span(u8)),
+fns: ArrayList(Index),
 
 pub const Node = struct {
     tag: Tag,
@@ -319,12 +320,14 @@ pub const empty: Air = .{
     .nodes = .empty,
     .extra = .empty,
     .locs = .empty,
+    .fns = .empty,
 };
 
 pub fn deinit(self: *Air, allocator: Allocator) void {
     self.nodes.deinit(allocator);
     self.extra.deinit(allocator);
     self.locs.deinit(allocator);
+    self.fns.deinit(allocator);
 }
 
 fn get(self: *const Air, index: Index) Key {
