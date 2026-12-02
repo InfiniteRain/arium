@@ -60,15 +60,16 @@ fn GenericTreePrinter(AstType: type) type {
             output: *const Output,
             intern_pool: ?*const InternPool,
             ast: *const AstType,
+            index: AstType.Index,
         ) void {
-            var ast_printer: Self = .{
+            const ast_printer: Self = .{
                 .source = source,
                 .output = output,
                 .intern_pool = intern_pool,
                 .ast = ast,
             };
 
-            ast_printer.printAstIndex(.from(0), .root);
+            ast_printer.printAstIndex(index, .root);
         }
 
         fn printAstIndex(self: *const Self, index: AstType.Index, indent: Indent) void {
@@ -257,7 +258,7 @@ fn GenericTreePrinter(AstType: type) type {
 
 pub const TreePrinter = struct {
     pub fn printAst(source: []const u8, output: *const Output, ast: *const Ast) void {
-        GenericTreePrinter(Ast).print(source, output, null, ast);
+        GenericTreePrinter(Ast).print(source, output, null, ast, .from(0));
     }
 
     pub fn printAir(
@@ -266,6 +267,8 @@ pub const TreePrinter = struct {
         intern_pool: *const InternPool,
         air: *const Air,
     ) void {
-        GenericTreePrinter(Air).print(source, output, intern_pool, air);
+        for (air.fns.items) |fn_index| {
+            GenericTreePrinter(Air).print(source, output, intern_pool, air, fn_index);
+        }
     }
 };

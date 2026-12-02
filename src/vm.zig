@@ -7,15 +7,14 @@ const assert = debug.assert;
 
 const ExecutionMode = @import("debug.zig").ExecutionMode;
 const limits = @import("limits.zig");
-const Span = @import("span.zig").Span;
 const memory_mod = @import("memory.zig");
 const Value = memory_mod.Value;
 const Object = memory_mod.Object;
 const Memory = memory_mod.Memory;
-const module_mod = @import("module.zig");
-const Module = module_mod.Module;
-const OpCode = module_mod.OpCode;
-const Output = @import("output.zig").Output;
+const Module = @import("Module.zig");
+const OpCode = Module.OpCode;
+const Output = @import("Output.zig");
+const Span = @import("span.zig").Span;
 
 // todo: underflow/overflow checks
 pub fn Vm(comptime mode: ExecutionMode) type {
@@ -120,10 +119,11 @@ pub fn Vm(comptime mode: ExecutionMode) type {
         fn run(self: *Self, output: *const Output) Error!void {
             const allocator = self.memory.allocator();
             const main = self.module.main.?;
+            const main_offset = self.module.fns.items[main];
 
-            self.ip = main + 8;
+            self.ip = main_offset + 8;
             self.lv = 0;
-            self.lv_len = mem.bytesToValue(u32, self.module.code.items[main..][0..4]);
+            self.lv_len = mem.bytesToValue(u32, self.module.code.items[main_offset..][0..4]);
             self.st = try .initCapacity(allocator, limits.max_constants);
 
             try self.push(.{ .@"fn" = main });
@@ -512,16 +512,17 @@ pub fn Vm(comptime mode: ExecutionMode) type {
                     .call => {
                         const args_count = self.readU8();
                         const value = self.st.items[self.st.items.len - 1 - args_count];
+                        const fn_area = self.module.fns.items[value.@"fn"];
                         const locals_count = mem.bytesToValue(
                             u32,
-                            self.module.code.items[value.@"fn"..][0..4],
+                            self.module.code.items[fn_area..][0..4],
                         );
 
                         const prev_ip = self.ip;
                         const prev_lv = self.lv;
                         const prev_lv_len = self.lv_len;
 
-                        self.ip = value.@"fn" + 8;
+                        self.ip = fn_area + 8;
                         self.lv = self.st.items.len - 1 - args_count;
                         self.lv_len = locals_count;
 
