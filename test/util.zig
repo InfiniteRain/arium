@@ -13,12 +13,11 @@ pub fn checkForFixedArray(T: type) ?struct { T: type, capacity: usize } {
 
     const struct_info = type_info.@"struct";
 
-    if (!mem.eql(u8, struct_info.fields[0].name, "buffer")) {
+    if (!mem.eql(u8, struct_info.field_names[0], "buffer")) {
         return null;
     }
 
-    const buffer_field = struct_info.fields[0];
-    const buffer_field_info = @typeInfo(buffer_field.type);
+    const buffer_field_info = @typeInfo(struct_info.field_types[0]);
 
     if (buffer_field_info != .array) {
         return null;

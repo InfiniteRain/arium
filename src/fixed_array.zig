@@ -9,7 +9,7 @@ pub fn FixedArray(T: type, comptime capacity: usize) type {
             const Type = @TypeOf(value);
             const type_info = @typeInfo(Type);
             const is_tuple = type_info == .@"struct" and type_info.@"struct".is_tuple;
-            const new_capacity = if (is_tuple) type_info.@"struct".fields.len else 1;
+            const new_capacity = if (is_tuple) type_info.@"struct".field_names.len else 1;
 
             if (new_capacity > capacity) {
                 @compileError("not enough capacity to initialize fixed array");

@@ -175,7 +175,7 @@ pub fn writeFn(
     self.code.appendSliceAssumeCapacity(&(locals_count_bytes ++ size_bytes));
     self.code.appendSliceAssumeCapacity(body);
 
-    self.locs.appendSliceAssumeCapacity(&([_]Span(u8){.zero} ** 8));
+    self.locs.appendSliceAssumeCapacity(&(@as([8]Span(u8), @splat(.zero))));
     self.locs.appendSliceAssumeCapacity(locs);
 
     try self.fns.ensureTotalCapacity(allocator, id + 1);

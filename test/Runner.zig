@@ -1,6 +1,5 @@
 const std = @import("std");
 const mem = std.mem;
-const meta = std.meta;
 const Io = std.Io;
 const Allocator = mem.Allocator;
 const ArrayList = std.ArrayList;
@@ -581,8 +580,10 @@ fn validateValue(expect: anytype, actual: @TypeOf(expect)) bool {
 }
 
 fn validateStruct(expect: anytype, actual: @TypeOf(expect)) bool {
-    inline for (meta.fields(@TypeOf(expect))) |field| {
-        if (!validateValue(@field(expect, field.name), @field(actual, field.name))) {
+    const field_names = @typeInfo(@TypeOf(expect)).@"struct".field_names;
+
+    inline for (field_names) |field_name| {
+        if (!validateValue(@field(expect, field_name), @field(actual, field_name))) {
             return false;
         }
     }
@@ -595,9 +596,11 @@ fn validateUnion(expect: anytype, actual: @TypeOf(expect)) bool {
         return false;
     }
 
-    inline for (meta.fields(@TypeOf(expect))) |field| {
-        if (mem.eql(u8, field.name, @tagName(expect))) {
-            return validateValue(@field(expect, field.name), @field(actual, field.name));
+    const field_names = @typeInfo(@TypeOf(expect)).@"union".field_names;
+
+    inline for (field_names) |field_name| {
+        if (mem.eql(u8, field_name, @tagName(expect))) {
+            return validateValue(@field(expect, field_name), @field(actual, field_name));
         }
     }
 

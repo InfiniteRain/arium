@@ -1,7 +1,7 @@
 {
   "rules": {
-    "allocator-first-param": "error",
     "avoid-as": "error",
+    "case-convention": "error",
     "empty-file": "error",
     "homeless-try": "error",
     "line-length": ["error", { "max_length": 100 }],
@@ -11,6 +11,7 @@
     "no-unresolved": "error",
     "returned-stack-reference": "error",
     "suppressed-errors": "error",
+    "unsafe-undefined": "off",
     "unused-decls": "error",
     "useless-error-return": "error"
   }

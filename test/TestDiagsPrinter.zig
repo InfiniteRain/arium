@@ -1,5 +1,4 @@
 const std = @import("std");
-const meta = std.meta;
 const mem = std.mem;
 
 const arium = @import("arium");
@@ -360,13 +359,13 @@ fn printStruct(self: *const TestDiagsPrinter, value: anytype) void {
 
     self.output.print("{");
 
-    const fields = meta.fields(Type);
+    const field_names = @typeInfo(Type).@"struct".field_names;
 
-    inline for (fields, 0..) |field, index| {
-        self.output.printf(".{s} = ", .{field.name});
-        self.printValue(@field(value, field.name));
+    inline for (field_names, 0..) |field_name, index| {
+        self.output.printf(".{s} = ", .{field_name});
+        self.printValue(@field(value, field_name));
 
-        if (index != fields.len - 1) {
+        if (index != field_names.len - 1) {
             self.output.print(", ");
         }
     }
@@ -375,13 +374,17 @@ fn printStruct(self: *const TestDiagsPrinter, value: anytype) void {
 }
 
 fn printUnion(self: *const TestDiagsPrinter, value: anytype) void {
-    inline for (meta.fields(@TypeOf(value))) |field| {
-        if (mem.eql(u8, @tagName(value), field.name)) {
-            if (field.type == void) {
-                self.output.printf(".{s}", .{field.name});
+    const type_info = @typeInfo(@TypeOf(value)).@"union";
+    const field_names = type_info.field_names;
+    const field_types = type_info.field_types;
+
+    inline for (field_names, field_types) |field_name, field_type| {
+        if (mem.eql(u8, @tagName(value), field_name)) {
+            if (field_type == void) {
+                self.output.printf(".{s}", .{field_name});
             } else {
-                self.output.printf("{{.{s} = ", .{field.name});
-                self.printValue(@field(value, field.name));
+                self.output.printf("{{.{s} = ", .{field_name});
+                self.printValue(@field(value, field_name));
                 self.output.print("}");
             }
         }
@@ -405,6 +408,6 @@ fn printActualLoc(self: *const TestDiagsPrinter, source: []const u8, loc: Span(u
 
 fn printIndent(self: *const TestDiagsPrinter, level: u8) void {
     for (0..level) |_| {
-        self.output.print(" " ** 4);
+        self.output.print("    ");
     }
 }
