@@ -54,13 +54,13 @@ pub const Key = union(enum) {
     invalid,
 
     pub const TypeSimple = enum(u32) {
-        int = @intFromEnum(Index.type_int),
-        float = @intFromEnum(Index.type_float),
-        bool = @intFromEnum(Index.type_bool),
-        string = @intFromEnum(Index.type_string),
-        unit = @intFromEnum(Index.type_unit),
-        never = @intFromEnum(Index.type_never),
-        type = @intFromEnum(Index.type_type),
+        int = @backingInt(Index.type_int),
+        float = @backingInt(Index.type_float),
+        bool = @backingInt(Index.type_bool),
+        string = @backingInt(Index.type_string),
+        unit = @backingInt(Index.type_unit),
+        never = @backingInt(Index.type_never),
+        type = @backingInt(Index.type_type),
     };
 
     pub const TypeFn = struct {
@@ -75,9 +75,9 @@ pub const Key = union(enum) {
     };
 
     pub const ValueSimple = enum(u32) {
-        unit = @intFromEnum(Index.value_unit),
-        bool_true = @intFromEnum(Index.value_bool_true),
-        bool_false = @intFromEnum(Index.value_bool_false),
+        unit = @backingInt(Index.value_unit),
+        bool_true = @backingInt(Index.value_bool_true),
+        bool_false = @backingInt(Index.value_bool_false),
     };
 
     pub const Adapter = struct {
@@ -85,7 +85,7 @@ pub const Key = union(enum) {
 
         pub fn hash(_: Adapter, key: Key) u32 {
             const KeyTag = @typeInfo(Key).@"union".tag_type.?;
-            const seed = @intFromEnum(@as(KeyTag, key));
+            const seed = @backingInt(@as(KeyTag, key));
             const wyhash = switch (key) {
                 .none => Wyhash.hash(seed, mem.asBytes(&key)),
                 .type_simple => |type_simple| Wyhash.hash(seed, mem.asBytes(&type_simple)),
@@ -162,11 +162,11 @@ pub const Index = enum(u32) {
     _,
 
     pub fn from(int: anytype) Index {
-        return @enumFromInt(int);
+        return @fromBackingInt(@intCast(int));
     }
 
     pub fn toInt(self: Index) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     pub fn toKey(self: Index, intern_pool: *const InternPool) Key {
@@ -183,7 +183,7 @@ pub const Index = enum(u32) {
 
         return switch (item.tag) {
             .none => .none,
-            .type_simple => .{ .type_simple = @enumFromInt(data) },
+            .type_simple => .{ .type_simple = @fromBackingInt(@intCast(data)) },
             .type_fn => .{
                 .type_fn = blk: {
                     const arg_count = extra[data];
@@ -196,7 +196,7 @@ pub const Index = enum(u32) {
                     };
                 },
             },
-            .value_simple => .{ .value_simple = @enumFromInt(data) },
+            .value_simple => .{ .value_simple = @fromBackingInt(@intCast(data)) },
             .value_int_small => .{ .value_int = mem.bytesToValue(i64, &[_]u32{ data, 0 }) },
             .value_int_big => .{ .value_int = mem.bytesToValue(i64, extra[data..][0..2]) },
             .value_float_small => .{ .value_float = mem.bytesToValue(f64, &[_]u32{ 0, data }) },
@@ -341,16 +341,16 @@ pub fn init(allocator: Allocator) Allocator.Error!InternPool {
         .extra = .empty,
         .strings = .empty,
     };
-    const fields = meta.fields(Index);
+    const field_names = @typeInfo(Index).@"enum".field_names;
 
-    try intern_pool.map.ensureUnusedCapacity(allocator, fields.len);
-    try intern_pool.items.ensureUnusedCapacity(allocator, fields.len);
-    try intern_pool.extra.ensureUnusedCapacity(allocator, fields.len);
+    try intern_pool.map.ensureUnusedCapacity(allocator, field_names.len);
+    try intern_pool.items.ensureUnusedCapacity(allocator, field_names.len);
+    try intern_pool.extra.ensureUnusedCapacity(allocator, field_names.len);
 
-    inline for (fields) |field| {
+    inline for (field_names) |field_name| {
         _ = try intern_pool.get(
             allocator,
-            switch (@field(Index, field.name)) {
+            switch (@field(Index, field_name)) {
                 .none => .none,
                 .type_int => .{ .type_simple = .int },
                 .type_float => .{ .type_simple = .float },
@@ -368,7 +368,7 @@ pub fn init(allocator: Allocator) Allocator.Error!InternPool {
         );
     }
 
-    assert(fields.len == intern_pool.items.len);
+    assert(field_names.len == intern_pool.items.len);
 
     return intern_pool;
 }
@@ -397,7 +397,7 @@ pub fn get(self: *InternPool, allocator: Allocator, key: Key) Allocator.Error!In
         .type_simple => |type_simple| {
             self.items.appendAssumeCapacity(.{
                 .tag = .type_simple,
-                .data = @intFromEnum(type_simple),
+                .data = @backingInt(type_simple),
             });
         },
         .type_fn => |type_fn| {
@@ -414,7 +414,7 @@ pub fn get(self: *InternPool, allocator: Allocator, key: Key) Allocator.Error!In
         .value_simple => |value_simple| {
             self.items.appendAssumeCapacity(.{
                 .tag = .value_simple,
-                .data = @intFromEnum(value_simple),
+                .data = @backingInt(value_simple),
             });
         },
         .value_int => |int| {

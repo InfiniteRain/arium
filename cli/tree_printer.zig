@@ -1,5 +1,4 @@
 const std = @import("std");
-const meta = std.meta;
 const fmt = std.fmt;
 
 const arium = @import("arium");
@@ -77,9 +76,13 @@ fn GenericTreePrinter(AstType: type) type {
 
             self.output.printf("{s}.{s}{s}", .{ style_underline, @tagName(key), style_end });
 
-            inline for (meta.fields(AstType.Key)) |field| {
-                if (std.mem.eql(u8, field.name, @tagName(key))) {
-                    if (field.type != void) {
+            const type_info = @typeInfo(AstType.Key).@"union";
+            const field_names = type_info.field_names;
+            const field_types = type_info.field_types;
+
+            inline for (field_names, field_types) |field_name, field_type| {
+                if (std.mem.eql(u8, field_name, @tagName(key))) {
+                    if (field_type != void) {
                         self.output.print(" = ");
                     } else {
                         const str = index.toLoc(self.ast).toSlice(self.source);
@@ -89,7 +92,7 @@ fn GenericTreePrinter(AstType: type) type {
                         }
                     }
 
-                    self.printAstField(@field(key, field.name), indent);
+                    self.printAstField(@field(key, field_name), indent);
                 }
             }
 
@@ -103,10 +106,12 @@ fn GenericTreePrinter(AstType: type) type {
 
             self.output.printf(".{s}", .{@tagName(key)});
 
-            inline for (meta.fields(InternPool.Key)) |field| {
-                if (std.mem.eql(u8, field.name, @tagName(key))) {
+            const field_names = @typeInfo(InternPool.Key).@"union".field_names;
+
+            inline for (field_names) |field_name| {
+                if (std.mem.eql(u8, field_name, @tagName(key))) {
                     self.output.print(" = ");
-                    self.printAstField(@field(key, field.name), indent);
+                    self.printAstField(@field(key, field_name), indent);
                 }
             }
         }
@@ -164,22 +169,22 @@ fn GenericTreePrinter(AstType: type) type {
                 },
 
                 .@"struct" => {
-                    const fields = meta.fields(Type);
+                    const field_names = @typeInfo(Type).@"struct".field_names;
 
-                    if (fields.len == 0) {
+                    if (field_names.len == 0) {
                         self.output.print("{{}}");
                     }
 
                     self.output.print("{\n");
 
-                    inline for (fields, 0..) |child_field, index| {
+                    inline for (field_names, 0..) |field_name, index| {
                         const row_finality: Indent.RowFinality =
-                            if (index == fields.len - 1) .final_row else .middle_row;
+                            if (index == field_names.len - 1) .final_row else .middle_row;
 
                         self.printIndent(indent.wrap(row_finality));
-                        self.output.printf(".{s} = ", .{child_field.name});
+                        self.output.printf(".{s} = ", .{field_name});
                         self.printAstField(
-                            @field(field, child_field.name),
+                            @field(field, field_name),
                             indent.wrapNewLevel(row_finality),
                         );
                         self.output.print("\n");

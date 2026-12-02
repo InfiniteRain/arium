@@ -1,7 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
-const meta = std.meta;
 const assert = std.debug.assert;
 
 const Ast = @import("Ast.zig");
@@ -760,8 +759,8 @@ fn matchStmtTerminator(self: *Parser) enum { new_line, semicolon, none } {
 fn check(self: *Parser, args: anytype) bool {
     const tuple = normalizeArgs(args);
 
-    inline for (meta.fields(@TypeOf(tuple))) |field| {
-        if (self.peek().tag == @field(tuple, field.name)) {
+    inline for (@typeInfo(@TypeOf(tuple)).@"struct".field_names) |field_name| {
+        if (self.peek().tag == @field(tuple, field_name)) {
             return true;
         }
     }

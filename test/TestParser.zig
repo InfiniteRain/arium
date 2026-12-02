@@ -246,16 +246,19 @@ fn parseDirective(self: *TestParser, allowlist: anytype) Error!Directive {
         @compileError("allowlist should be a tuple");
     }
 
+    const field_names = type_info.@"struct".field_names;
+    const field_types = type_info.@"struct".field_types;
+
     const identifier = try self.consume(.identifier, .expected_directive_identifier);
     const identifier_str = self.locToStr(identifier.loc);
     var tag_opt: ?Directive.Tag = null;
 
-    inline for (meta.fields(AllowList)) |field| {
-        if (@typeInfo(field.type) != .enum_literal) {
+    inline for (field_names, field_types) |field_name, field_type| {
+        if (@typeInfo(field_type) != .enum_literal) {
             @compileError("allow list should only contain enum literals");
         }
 
-        const tag = @field(allowlist, field.name);
+        const tag = @field(allowlist, field_name);
 
         if (mem.eql(u8, identifier_str, @tagName(tag))) {
             tag_opt = tag;
@@ -498,12 +501,14 @@ fn parseFloat(self: *TestParser, Float: type) Error!Float {
 }
 
 fn parseStruct(self: *TestParser, Struct: type) Error!Struct {
-    const fields = meta.fields(Struct);
+    const type_info = @typeInfo(Struct).@"struct";
+    const field_names = type_info.field_names;
+    const field_types = type_info.field_types;
     var final: Struct = undefined;
 
     _ = try self.consume(.left_brace, .expected_left_brace_before_struct);
 
-    var initialized = [_]bool{false} ** fields.len;
+    var initialized: [field_names.len]bool = @splat(false);
 
     while (!self.check(.right_brace)) {
         _ = try self.consume(.dot, .expected_dot_before_field_name);
@@ -515,15 +520,15 @@ fn parseStruct(self: *TestParser, Struct: type) Error!Struct {
 
         var is_field_found = false;
 
-        inline for (fields, 0..) |field, index| {
-            if (mem.eql(u8, name, field.name)) {
+        inline for (field_names, field_types, 0..) |field_name, field_type, index| {
+            if (mem.eql(u8, name, field_name)) {
                 is_field_found = true;
 
                 if (initialized[index]) {
                     return self.parseError(.field_redifinition, name_token.loc);
                 }
 
-                @field(final, field.name) = try self.parseType(field.type);
+                @field(final, field_name) = try self.parseType(field_type);
                 initialized[index] = true;
             }
         }
@@ -568,17 +573,21 @@ fn parseUnion(self: *TestParser, Union: type) Error!Union {
         @compileError("T is expected to be an enum");
     }
 
+    const type_info = @typeInfo(Union).@"union";
+    const field_names = type_info.field_names;
+    const field_types = type_info.field_types;
+
     if (self.match(.dot)) |_| {
         const identifier = try self.consume(.identifier, .expected_union_variant_identifier);
         const union_variant = self.locToStr(identifier.loc);
 
-        inline for (meta.fields(Union)) |field| {
-            if (mem.eql(u8, union_variant, field.name)) {
-                if (field.type != void) {
+        inline for (field_names, field_types) |field_name, field_type| {
+            if (mem.eql(u8, union_variant, field_name)) {
+                if (field_type != void) {
                     return self.parseError(.union_variant_is_not_void, identifier.loc);
                 }
 
-                return @unionInit(Union, field.name, {});
+                return @unionInit(Union, field_name, {});
             }
         }
 
@@ -595,9 +604,9 @@ fn parseUnion(self: *TestParser, Union: type) Error!Union {
 
     var final_opt: ?Union = null;
 
-    inline for (meta.fields(Union)) |field| {
-        if (mem.eql(u8, union_variant, field.name)) {
-            final_opt = @unionInit(Union, field.name, try self.parseType(field.type));
+    inline for (field_names, field_types) |field_name, field_type| {
+        if (mem.eql(u8, union_variant, field_name)) {
+            final_opt = @unionInit(Union, field_name, try self.parseType(field_type));
         }
     }
 
