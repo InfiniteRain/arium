@@ -45,7 +45,9 @@ pub fn main(init: Init) !void {
         var test_scratch: TestParser.Scratch = .empty;
         defer test_scratch.deinit(allocator);
 
-        const runner: Runner = .init(allocator, &runner_diags, &runner_scratch, &test_scratch);
+        var runner: Runner = .init(allocator, &runner_diags, &runner_scratch, &test_scratch);
+        defer runner.deinit();
+
         const start_ms = Io.Timestamp.now(io, .boot).toMilliseconds();
 
         var passed: u32 = 0;

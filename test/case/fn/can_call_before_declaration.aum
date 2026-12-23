@@ -1,0 +1,9 @@
+some_func()
+
+fn some_func()
+  print("test")
+end
+
+/// test(.run)
+/// out("test")
+

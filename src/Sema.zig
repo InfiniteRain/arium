@@ -247,7 +247,8 @@ pub fn analyze(
     };
     errdefer sema.air.deinit(allocator);
 
-    _ = try sema.analyzeFnExpr(null, &.{}, null, .from(0));
+    const main_type = try sema.analyzeFnExprType(&.{}, null);
+    try sema.analyzeFnExpr(null, &.{}, main_type, .from(0));
 
     if (diags.entries.items.len > diags_top) {
         return error.AnalyzeFailure;
@@ -258,9 +259,12 @@ pub fn analyze(
     return sema.air;
 }
 
-fn analyzeStmt(self: *Sema, ast_stmt: Ast.Index, value_usage: ValueUsage) Error!?Air.Index {
-    const ast_key = ast_stmt.toKey(self.ast);
-
+fn analyzeStmt(
+    self: *Sema,
+    ast_stmt: Ast.Index,
+    ast_key: Ast.Key,
+    value_usage: ValueUsage,
+) Error!?Air.Index {
     return switch (ast_key) {
         .assert,
         => |child_expr| try self.analyzeAssertStmt(ast_stmt, child_expr),
@@ -276,17 +280,7 @@ fn analyzeStmt(self: *Sema, ast_stmt: Ast.Index, value_usage: ValueUsage) Error!
         => |let| try self.analyzeLetStmt(ast_stmt, ast_key, let),
 
         .@"fn",
-        => |@"fn"| blk: {
-            try self.analyzeFnStmt(
-                // ast_stmt,
-                @"fn".identifier,
-                @"fn".params,
-                @"fn".return_type,
-                @"fn".body,
-            );
-
-            break :blk null;
-        },
+        => @panic("fn stmt should be hoisted"),
 
         else => unreachable, // non-stmt node
     };
@@ -379,32 +373,103 @@ fn analyzeLetStmt(
     );
 }
 
-fn analyzeFnStmt(
-    self: *Sema,
-    identifier: Ast.Index,
-    args: []const Ast.Key.FnArg,
-    return_type: ?Ast.Index,
-    body: Ast.Index,
-) Error!void {
-    const ip_index = try self.analyzeFnExpr(identifier, args, return_type, body);
-
-    try self.scope.append(
-        self.allocator,
-        .from(identifier),
-        ip_index,
-        .{
-            .mutability = .immutable,
-            .eval_time = .@"comptime",
-        },
-    );
-}
-
 fn analyzeFnExpr(
     self: *Sema,
     identifier_opt: ?Ast.Index,
+    arg_identifiers: []const Ast.Index,
+    value_fn: InternPool.Index,
+    body: Ast.Index,
+) Error!void {
+    const fn_name: Local.Name = if (identifier_opt) |identifier|
+        .from(identifier)
+    else
+        .from(try self.intern_pool.get(self.allocator, .{ .value_string = "" }));
+
+    var air_body: Air.Index = undefined;
+
+    const fn_index = self.air.nodes.len;
+    try self.air.nodes.append(self.allocator, undefined);
+    try self.air.locs.append(self.allocator, .zero);
+
+    const value_fn_key = value_fn.toKey(self.intern_pool).value_fn;
+    const type_fn = value_fn_key.type_fn;
+    const type_fn_key = type_fn.toKey(self.intern_pool).type_fn;
+
+    const locals_count: u32 = blk: {
+        const scope_snapshot = self.beginScope();
+        defer self.endFunctionScope(scope_snapshot);
+
+        self.scope.runtime_locals_count = 0;
+        self.scope.max_runtime_locals_count = 0;
+
+        const prev_fn_return_type = self.func.return_type;
+        defer self.func.return_type = prev_fn_return_type;
+
+        self.func.return_type = type_fn_key.return_type;
+
+        try self.scope.append(
+            self.allocator,
+            fn_name,
+            type_fn,
+            .{
+                .mutability = .immutable,
+                .eval_time = .runtime,
+            },
+        );
+
+        for (arg_identifiers, type_fn_key.arg_types) |arg_identifier, arg_type| {
+            try self.scope.append(
+                self.allocator,
+                .from(arg_identifier),
+                arg_type,
+                .{
+                    .mutability = .immutable,
+                    .eval_time = .runtime,
+                },
+            );
+        }
+
+        const body_key = body.toKey(self.ast);
+        air_body = try self.analyzeBlockExprInheritScope(
+            body,
+            body_key,
+            .discard,
+            .no_force_append_unit,
+            scope_snapshot,
+        );
+
+        // todo: we should not need this at all
+        if (identifier_opt != null and type_fn_key.return_type != .type_unit and
+            air_body.toType(&self.air, self.intern_pool) != .type_never)
+        {
+            try self.addDiag(.not_all_branches_return, identifier_opt.?.toLoc(self.ast));
+            return;
+        }
+
+        break :blk @intCast(self.scope.max_runtime_locals_count);
+    };
+
+    const @"fn": Air.Key = .{ .@"fn" = .{
+        .id = value_fn_key.id,
+        .body = air_body,
+        .locals_count = locals_count,
+        .fn_type = type_fn,
+    } };
+
+    self.air.nodes.set(fn_index, try self.prepareNode(@"fn"));
+    if (identifier_opt) |identifier| {
+        self.air.locs.items[fn_index] = identifier.toLoc(self.ast);
+    }
+
+    assert(self.air.nodes.len == self.air.locs.items.len);
+
+    try self.air.fns.append(self.allocator, Air.Index.from(fn_index));
+}
+
+fn analyzeFnExprType(
+    self: *Sema,
     args: []const Ast.Key.FnArg,
     return_type: ?Ast.Index,
-    body: Ast.Index,
 ) Error!InternPool.Index {
     const scratch_top = self.scratch.nodes.items.len;
     defer self.scratch.nodes.shrinkRetainingCapacity(scratch_top);
@@ -433,91 +498,9 @@ fn analyzeFnExpr(
         } },
     );
 
-    const fn_name: Local.Name = if (identifier_opt) |identifier|
-        .from(identifier)
-    else
-        .from(try self.intern_pool.get(self.allocator, .{ .value_string = "" }));
-
-    var air_body: Air.Index = undefined;
-
-    const fn_index = self.air.nodes.len;
-    try self.air.nodes.append(self.allocator, undefined);
-    try self.air.locs.append(self.allocator, .zero);
-
-    const locals_count: u32 = blk: {
-        const scope_snapshot = self.beginScope();
-        defer self.endFunctionScope(scope_snapshot);
-
-        self.scope.runtime_locals_count = 0;
-        self.scope.max_runtime_locals_count = 0;
-
-        const prev_fn_return_type = self.func.return_type;
-        defer self.func.return_type = prev_fn_return_type;
-
-        self.func.return_type = return_type_index;
-
-        try self.scope.append(
-            self.allocator,
-            fn_name,
-            fn_type,
-            .{
-                .mutability = .immutable,
-                .eval_time = .runtime,
-            },
-        );
-
-        for (args, self.scratch.nodes.items[scratch_top..]) |arg, type_idx| {
-            try self.scope.append(
-                self.allocator,
-                .from(arg.identifier),
-                .from(type_idx),
-                .{
-                    .mutability = .immutable,
-                    .eval_time = .runtime,
-                },
-            );
-        }
-
-        const body_key = body.toKey(self.ast);
-        air_body = try self.analyzeBlockExprInheritScope(
-            body,
-            body_key,
-            .discard,
-            .no_force_append_unit,
-            scope_snapshot,
-        );
-
-        // todo: we should not need this at all
-        if (identifier_opt != null and return_type_index != .type_unit and
-            air_body.toType(&self.air, self.intern_pool) != .type_never)
-        {
-            try self.addDiag(.not_all_branches_return, identifier_opt.?.toLoc(self.ast));
-            return .invalid;
-        }
-
-        break :blk @intCast(self.scope.max_runtime_locals_count);
-    };
-
-    const @"fn": Air.Key = .{ .@"fn" = .{
-        .id = id,
-        .body = air_body,
-        .locals_count = locals_count,
-        .fn_type = fn_type,
-    } };
-
-    self.air.nodes.set(fn_index, try self.prepareNode(@"fn"));
-    if (identifier_opt) |identifier| {
-        self.air.locs.items[fn_index] = identifier.toLoc(self.ast);
-    }
-
-    assert(self.air.nodes.len == self.air.locs.items.len);
-
-    try self.air.fns.append(self.allocator, Air.Index.from(fn_index));
-
     return self.intern_pool.get(self.allocator, .{
         .value_fn = .{
             .id = id,
-            .locals_count = locals_count,
             .type_fn = fn_type,
         },
     });
@@ -864,10 +847,18 @@ fn analyzeBlockExprInheritScope(
     };
     var is_last_stmt_never = false;
 
+    try self.analyzeBlockHoists(stmts);
+
     for (stmts, 0..) |stmt, i| {
+        const stmt_key = stmt.toKey(self.ast);
+
+        if (stmt_key == .@"fn") {
+            continue;
+        }
+
         const is_last = i == stmts.len - 1;
         const stmt_value_usage = if (is_last) value_usage else .discard;
-        const maybe_sema_stmt = self.analyzeStmt(stmt, stmt_value_usage) catch |err|
+        const maybe_sema_stmt = self.analyzeStmt(stmt, stmt_key, stmt_value_usage) catch |err|
             switch (err) {
                 error.AnalyzeFailure => continue,
                 else => return err,
@@ -929,6 +920,61 @@ fn analyzeBlockExprInheritScope(
         .{ .block = @ptrCast(self.scratch.nodes.items[scratch_top..][0..exprs_len]) },
         ast_expr.toLoc(self.ast),
     );
+}
+
+fn analyzeBlockHoists(self: *Sema, stmts: []const Ast.Index) Error!void {
+    const scratch_top = self.scratch.nodes.items.len;
+    defer self.scratch.nodes.shrinkRetainingCapacity(scratch_top);
+
+    for (stmts) |stmt| {
+        const key = stmt.toKey(self.ast);
+
+        if (key != .@"fn") {
+            continue;
+        }
+
+        const fn_key = key.@"fn";
+
+        const value_fn = try self.analyzeFnExprType(fn_key.params, fn_key.return_type);
+
+        try self.scratch.nodes.ensureUnusedCapacity(self.allocator, fn_key.params.len + 4);
+        self.scratch.nodes.appendAssumeCapacity(value_fn.toInt());
+        self.scratch.nodes.appendAssumeCapacity(fn_key.identifier.toInt());
+        self.scratch.nodes.appendAssumeCapacity(fn_key.body.toInt());
+        self.scratch.nodes.appendAssumeCapacity(@intCast(fn_key.params.len));
+
+        for (fn_key.params) |param| {
+            self.scratch.nodes.appendAssumeCapacity(param.identifier.toInt());
+        }
+
+        try self.scope.append(
+            self.allocator,
+            .from(fn_key.identifier),
+            value_fn,
+            .{
+                .mutability = .immutable,
+                .eval_time = .@"comptime",
+            },
+        );
+    }
+
+    var fn_data = self.scratch.nodes.items[scratch_top..];
+
+    while (fn_data.len > 0) {
+        const value_fn = InternPool.Index.from(fn_data[0]);
+        const identifier = Ast.Index.from(fn_data[1]);
+        const body = Ast.Index.from(fn_data[2]);
+        const args_count = fn_data[3];
+
+        try self.analyzeFnExpr(
+            identifier,
+            @ptrCast(fn_data[4..][0..args_count]),
+            value_fn,
+            body,
+        );
+
+        fn_data = fn_data[(args_count + 4)..];
+    }
 }
 
 fn analyzeVariableExpr(self: *Sema, ast_expr: Ast.Index) Error!Air.Index {
