@@ -137,7 +137,7 @@ pub const Key = union(enum) {
     pub const Let = struct {
         identifier: Index,
         type: ?Index,
-        expr: ?Index,
+        expr: Index,
     };
 
     pub const Fn = struct {
@@ -172,11 +172,11 @@ pub const Index = enum(u32) {
     _,
 
     pub fn from(int: anytype) Index {
-        return @enumFromInt(int);
+        return @fromBackingInt(@intCast(int));
     }
 
     pub fn toInt(self: Index) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     pub fn toKey(self: Index, ast: *const Ast) Key {
@@ -184,7 +184,7 @@ pub const Index = enum(u32) {
     }
 
     pub fn toLoc(self: Index, ast: *const Ast) Span(u8) {
-        return ast.locs.items[@intFromEnum(self)];
+        return ast.locs.items[@backingInt(self)];
     }
 
     pub fn toTag(self: Index, ast: *const Ast) Node.Tag {
@@ -306,6 +306,6 @@ fn getLet(self: *const Ast, comptime tag: []const u8, a: u32, b: u32) Key {
     return @unionInit(Key, tag, .{
         .identifier = .from(a),
         .type = if (extra[0] == 0) null else .from(extra[0]),
-        .expr = if (extra[1] == 0) null else .from(extra[1]),
+        .expr = .from(extra[1]),
     });
 }
