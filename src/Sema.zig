@@ -41,7 +41,6 @@ pub const Diags = struct {
             integer_overflow,
             undeclared_identifier,
             too_many_locals,
-            unassigned_variable,
             immutable_mutation: Span(u8),
             unreachable_stmt,
             break_outside_loop,
@@ -168,13 +167,10 @@ const Local = struct {
 
     const Flags = packed struct {
         mutability: Mutability,
-        assignment: Assignement,
         eval_time: EvalTime,
     };
 
     const Mutability = enum(u1) { mutable, immutable };
-
-    const Assignement = enum(u1) { assigned, unassigned };
 
     const EvalTime = enum(u1) { @"comptime", runtime };
 
@@ -231,7 +227,6 @@ pub fn analyze(
             entry[1],
             .{
                 .mutability = .immutable,
-                .assignment = .assigned,
                 .eval_time = .@"comptime",
             },
         );
@@ -341,30 +336,7 @@ fn analyzeLetStmt(
     const mutability: Local.Mutability = if (ast_stmt_key == .let) .immutable else .mutable;
     const identifier = let.identifier;
 
-    const ast_expr = let.expr orelse {
-        try self.scope.append(
-            self.allocator,
-            .from(identifier),
-            if (let_type_opt) |let_type| let_type else .none,
-            .{
-                .mutability = mutability,
-                .assignment = .unassigned,
-                .eval_time = .runtime,
-            },
-        );
-
-        return self.addNode(
-            .{ .let = .{
-                .stack_index = @intCast(
-                    self.scope.runtime_locals_count - 1,
-                ),
-                .rhs = null,
-            } },
-            ast_stmt.toLoc(self.ast),
-        );
-    };
-
-    const air_expr = try self.analyzeExpr(ast_expr, .use);
+    const air_expr = try self.analyzeExpr(let.expr, .use);
 
     if (self.scope.runtime_locals_count >= limits.max_locals) {
         try self.addDiag(.too_many_locals, ast_stmt.toLoc(self.ast));
@@ -382,7 +354,7 @@ fn analyzeLetStmt(
                     .expected = .from(let_type),
                     .actual = local_type,
                 } },
-                ast_expr.toLoc(self.ast),
+                let.expr.toLoc(self.ast),
             );
             final_type = .invalid;
         }
@@ -394,7 +366,6 @@ fn analyzeLetStmt(
         final_type,
         .{
             .mutability = mutability,
-            .assignment = .assigned,
             .eval_time = .runtime,
         },
     );
@@ -423,7 +394,6 @@ fn analyzeFnStmt(
         ip_index,
         .{
             .mutability = .immutable,
-            .assignment = .assigned,
             .eval_time = .@"comptime",
         },
     );
@@ -492,7 +462,6 @@ fn analyzeFnExpr(
             fn_type,
             .{
                 .mutability = .immutable,
-                .assignment = .assigned,
                 .eval_time = .runtime,
             },
         );
@@ -504,7 +473,6 @@ fn analyzeFnExpr(
                 .from(type_idx),
                 .{
                     .mutability = .immutable,
-                    .assignment = .assigned,
                     .eval_time = .runtime,
                 },
             );
@@ -973,16 +941,10 @@ fn analyzeVariableExpr(self: *Sema, ast_expr: Ast.Index) Error!Air.Index {
         };
     const loc = ast_expr.toLoc(self.ast);
     const scope_slice = self.scope.locals.slice();
-    const flags = scope_slice.items(.flags);
     const types = scope_slice.items(.ip_value);
 
     switch (result) {
         .runtime => |data| {
-            if (flags[data.index].assignment == .unassigned) {
-                try self.addDiag(.unassigned_variable, ast_expr.toLoc(self.ast));
-                return self.addInvalidNode();
-            }
-
             return self.addNode(
                 .{ .variable = .{
                     .stack_index = @intCast(data.stack_index),
@@ -991,10 +953,7 @@ fn analyzeVariableExpr(self: *Sema, ast_expr: Ast.Index) Error!Air.Index {
                 loc,
             );
         },
-        .@"comptime" => |data| {
-            return self.addNode(.{ .constant = data.ip_index }, loc);
-        },
-        .comptime_upvalue => |data| {
+        .@"comptime", .comptime_upvalue => |data| {
             return self.addNode(.{ .constant = data.ip_index }, loc);
         },
     }
@@ -1021,14 +980,10 @@ fn analyzeAssignmentExpr(
         switch (result) {
             .runtime,
             => |data| blk: {
-                if (flags[data.index].mutability == .immutable and
-                    flags[data.index].assignment == .assigned)
-                {
+                if (flags[data.index].mutability == .immutable) {
                     try self.addDiag(.{ .immutable_mutation = lhs_loc }, expr_loc);
                     return self.addInvalidNode();
                 }
-
-                flags[data.index].assignment = .assigned;
 
                 break :blk .{ data.index, data.stack_index };
             },
