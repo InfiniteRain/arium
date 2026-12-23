@@ -517,7 +517,6 @@ fn analyzeFnExpr(
     return self.intern_pool.get(self.allocator, .{
         .value_fn = .{
             .id = id,
-            .locals_count = locals_count,
             .type_fn = fn_type,
         },
     });

@@ -70,7 +70,6 @@ pub const Key = union(enum) {
 
     pub const ValueFn = struct {
         id: u32,
-        locals_count: u32,
         type_fn: Index,
     };
 
@@ -100,8 +99,7 @@ pub const Key = union(enum) {
                 .value_float => |float| Wyhash.hash(seed, mem.asBytes(&float)),
                 .value_fn => |value_fn| Wyhash.hash(
                     seed,
-                    mem.asBytes(&value_fn.id) ++ mem.asBytes(&value_fn.locals_count) ++
-                        mem.asBytes(&value_fn.type_fn),
+                    mem.asBytes(&value_fn.id) ++ mem.asBytes(&value_fn.type_fn),
                 ),
                 .value_string => |string| Wyhash.hash(seed, string),
                 .invalid => Wyhash.hash(seed, mem.asBytes(&key)),
@@ -133,7 +131,6 @@ pub const Key = union(enum) {
                 .value_int => |int| int == b.value_int,
                 .value_float => |float| float == b.value_float,
                 .value_fn => |value_fn| value_fn.id == b.value_fn.id and
-                    value_fn.locals_count == b.value_fn.locals_count and
                     value_fn.type_fn == b.value_fn.type_fn,
                 .value_string => |string| std.mem.eql(u8, string, b.value_string),
                 .invalid => true,
@@ -204,8 +201,7 @@ pub const Index = enum(u32) {
             .value_fn => .{
                 .value_fn = .{
                     .id = extra[data],
-                    .locals_count = extra[data + 1],
-                    .type_fn = .from(extra[data + 2]),
+                    .type_fn = .from(extra[data + 1]),
                 },
             },
             .value_string_short => .{
@@ -269,7 +265,7 @@ pub const Index = enum(u32) {
                     .value_fn,
                     => value_blk: {
                         const data = intern_pool.items.items(.data)[self.toInt()];
-                        break :value_blk .from(intern_pool.extra.items[data + 2]);
+                        break :value_blk .from(intern_pool.extra.items[data + 1]);
                     },
 
                     .value_string_short,
@@ -450,13 +446,12 @@ pub fn get(self: *InternPool, allocator: Allocator, key: Key) Allocator.Error!In
             }
         },
         .value_fn => |value_fn| {
-            try self.extra.ensureUnusedCapacity(allocator, 3);
+            try self.extra.ensureUnusedCapacity(allocator, 2);
 
             const top = self.extra.items.len;
 
             self.extra.appendSliceAssumeCapacity(&.{
                 value_fn.id,
-                value_fn.locals_count,
                 value_fn.type_fn.toInt(),
             });
 
@@ -683,7 +678,6 @@ test "should intern value_fn" {
     const fn_type_index = try intern_pool.get(testing.allocator, fn_type_key);
     const fn_value_key: InternPool.Key = .{ .value_fn = .{
         .id = 100,
-        .locals_count = 10,
         .type_fn = fn_type_index,
     } };
 
@@ -691,14 +685,12 @@ test "should intern value_fn" {
     const key1 = index1.toKey(&intern_pool);
 
     try testing.expectEqual(100, key1.value_fn.id);
-    try testing.expectEqual(10, key1.value_fn.locals_count);
     try testing.expectEqual(fn_type_index, key1.value_fn.type_fn);
 
     const index2 = try intern_pool.get(testing.allocator, fn_value_key);
     const key2 = index1.toKey(&intern_pool);
 
     try testing.expectEqual(100, key2.value_fn.id);
-    try testing.expectEqual(10, key2.value_fn.locals_count);
     try testing.expectEqual(fn_type_index, key2.value_fn.type_fn);
 
     try testing.expectEqual(index1, index2);
