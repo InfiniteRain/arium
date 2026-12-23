@@ -30,6 +30,9 @@ allocator: Allocator,
 diags: *Diags,
 scratch: *Scratch,
 test_scratch: *TestParser.Scratch,
+parser_scratch: Parser.Scratch,
+sema_scratch: Sema.Scratch,
+compiler_scratch: Compiler.Scratch,
 
 pub const Error = error{RunTestFailure} || Allocator.Error;
 
@@ -250,10 +253,19 @@ pub fn init(
         .diags = diags,
         .scratch = scratch,
         .test_scratch = test_scratch,
+        .parser_scratch = .empty,
+        .sema_scratch = .empty,
+        .compiler_scratch = .empty,
     };
 }
 
-pub fn runTest(self: *const Runner, io: Io, file_path: []const u8) Error!void {
+pub fn deinit(self: *Runner) void {
+    self.parser_scratch.deinit(self.allocator);
+    self.sema_scratch.deinit(self.allocator);
+    self.compiler_scratch.deinit(self.allocator);
+}
+
+pub fn runTest(self: *Runner, io: Io, file_path: []const u8) Error!void {
     const actuals_top = self.scratch.actuals.items.len;
     defer self.scratch.actuals.shrinkRetainingCapacity(actuals_top);
 
@@ -301,7 +313,7 @@ pub fn runTest(self: *const Runner, io: Io, file_path: []const u8) Error!void {
 }
 
 fn run(
-    self: *const Runner,
+    self: *Runner,
     setup: *const TestSetup,
     source: [:0]const u8,
     intern_pool: *InternPool,
@@ -311,14 +323,11 @@ fn run(
     var parser_diags: Parser.Diags = .empty;
     defer parser_diags.deinit(self.allocator);
 
-    var parser_scratch: Parser.Scratch = .empty;
-    defer parser_scratch.deinit(self.allocator);
-
     var ast = Parser.parse(
         self.allocator,
         &tokenizer,
         &parser_diags,
-        &parser_scratch,
+        &self.parser_scratch,
     ) catch |err| switch (err) {
         error.ParseFailure => {
             try self.scratch.actuals.ensureUnusedCapacity(
@@ -348,16 +357,13 @@ fn run(
     var sema_diags: Sema.Diags = .empty;
     defer sema_diags.deinit(self.allocator);
 
-    var sema_scratch: Sema.Scratch = .empty;
-    defer sema_scratch.deinit(self.allocator);
-
     var sema_result = Sema.analyze(
         self.allocator,
         source,
         intern_pool,
         &ast,
         &sema_diags,
-        &sema_scratch,
+        &self.sema_scratch,
     ) catch |err| switch (err) {
         error.AnalyzeFailure => {
             try self.scratch.actuals.ensureUnusedCapacity(
@@ -382,15 +388,12 @@ fn run(
     var compiler_diags: Compiler.Diags = .empty;
     defer compiler_diags.deinit(self.allocator);
 
-    var compiler_scratch: Compiler.Scratch = .empty;
-    defer compiler_scratch.deinit(self.allocator);
-
     var module = Compiler.compile(
         self.allocator,
         intern_pool,
         &sema_result,
         &compiler_diags,
-        &compiler_scratch,
+        &self.compiler_scratch,
     ) catch |err| switch (err) {
         error.CompileFailure => {
             try self.scratch.actuals.ensureUnusedCapacity(
