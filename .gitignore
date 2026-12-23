@@ -1,3 +1,4 @@
+*.test.aum
 zig-out/
 zig-pkg/
 .zig-cache/
